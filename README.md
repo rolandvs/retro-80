@@ -63,10 +63,55 @@ If code is only assembly use `z88dk-z80asm` directly rather than via `zcc`. zcc 
 | `-m`     | Generate a map file called `file.map` |
 | `-lFILE` | `FILE.lib` is added to the libraries searched |
 
+To make things easier a `Makefile` was added:
+
+```bash
+$ make help
+
+Usage: make [target] [VAR=value ...]
+
+Targets:
+  all          build src/NAME.asm (default)
+  <name>       build src/<name>.asm, same as NAME=<name> (several allowed)
+  clean        remove build/
+  help         show this help
+
+Variables (current value):
+  NAME=uout_8085
+               program to build: src/NAME.asm
+  MODULES=
+               extra modules from src/ to link, e.g. MODULES="io.asm util.asm"
+  CPU=8085
+               target CPU: 8085, 8080, z80, ...
+  LOAD_ADDR=0000h
+               load address for the .hex, must match ORG (use 4000h or 0x4000)
+  V=1          show full commands (debugging)
+
+Output in build/: NAME.bin  NAME.hex  NAME.lis  NAME.sym
+  plus a line with size, SUM32 (byte sum) and CRC32 of the .bin
+
+Changed CPU or LOAD_ADDR on the command line? Add -B to force a rebuild.
+
+Examples:
+  make zmon CPU=z80
+  make NAME=zmon LOAD_ADDR=0x4000 -B
+  make V=1 zmon
+
+```
+
+Example with the ZMON.asm:
+
+```bash
+$ make clean && make NAME=ZMON CPU=z80
+  CLEAN build/
+  ASM   ZMON.asm  (CPU z80)
+  HEX   ZMON.hex  (load address 0000h)
+  INFO  1507 bytes (05E3h)  SUM32 0002294Fh  CRC32 82426B2Ah
+```
 
 # tools
 
-`bin2hex.py` - Utility to convert a `*.bin` file into Intel Hex format.
+`bin2ihex.py` - Utility to convert a `*.bin` file into Intel Hex format.
 
 `fixlist.py` - Utility to reformat the output of `z80asm`
 
