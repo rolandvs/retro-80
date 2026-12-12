@@ -1,0 +1,11 @@
+#
+.DS_Store
+
+# avoid storing generated files
+build/
+
+# in this case zasm directory is not in github
+# it contains binaries that you can get from the Internet
+# check the README.md for the url's.
+zasm/
+
