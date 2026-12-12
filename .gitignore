@@ -3,11 +3,12 @@
 
 # avoid storing generated files
 build/
-.bin
-.lst
-.lis
-.sym
-.hex
+*.bin
+*.lst
+*.lis
+*.sym
+*.hex
+*.map
 
 # in this case zasm directory is not in github
 # it contains binaries that you can get from the Internet
