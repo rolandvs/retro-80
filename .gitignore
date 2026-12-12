@@ -9,6 +9,7 @@ build/
 *.sym
 *.hex
 *.map
+*.o
 
 # in this case zasm directory is not in github
 # it contains binaries that you can get from the Internet
