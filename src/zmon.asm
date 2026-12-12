@@ -1,5 +1,5 @@
 ; ---------------------------------------------------------------
-; zmon.asm - tiny ROM monitor, bit-banged serial on an 82C55
+; zmon.asm v1.1 - tiny ROM monitor, bit-banged serial on an 82C55
 ;   CPU    : Z80 (uPD780C-1) @ 4.000 MHz, no wait states, DI
 ;   ROM    : 0000-7FFF    RAM: 8000-FFFF
 ;   82C55  : ports 00h-03h (/CS = /IORQ, A1:A0)
@@ -7,13 +7,19 @@
 ;   LED    : PA0 on = monitor running
 ;   Serial : 9600 baud 8N1 (bit = 416 T-states)
 ;
-;   RAM use: FF00-FF3F line buffer, FF40 error count,
-;            stack below FF00.  Free for programs: 8000-FDFF.
+;   RAM use: FF00-FF3F line buffer, FF40 error count, FF42-FF51
+;            saved registers, FF52 HEX-out end, monitor stack below
+;            FF00.  Free for programs: 8000-FDFF (user stack FE00 down).
 ;
 ;   Commands (hex numbers, upper or lower case):
 ;     D aaaa [bbbb]   dump memory (default 128 bytes)
 ;     E aaaa bb bb .. enter bytes at aaaa
-;     G aaaa          call aaaa (RET returns to the monitor)
+;     G [aaaa]        run at aaaa (or saved PC) with the saved registers;
+;                     RET -> back to monitor, registers saved and shown
+;     R               show registers
+;     R rr xxxx       set register (AF BC DE HL IX IY SP PC)
+;     X aaaa bbbb     write aaaa-bbbb as Intel HEX
+;     RST 38h (FF) in a program = breakpoint: registers saved and shown
 ;     L               load Intel HEX (Esc aborts)
 ;     I pp            read port pp
 ;     O pp bb         write bb to port pp
@@ -35,6 +41,17 @@ STACK:      EQU     0FF00h
 LINBUF:     EQU     0FF00h          ; 64 bytes
 LINMAX:     EQU     63
 ERRCNT:     EQU     0FF40h
+REGS:       EQU     0FF42h          ; saved user registers, 2 bytes each:
+REG_AF:     EQU     0FF42h          ;   F at FF42, A at FF43
+REG_BC:     EQU     0FF44h
+REG_DE:     EQU     0FF46h
+REG_HL:     EQU     0FF48h
+REG_IX:     EQU     0FF4Ah
+REG_IY:     EQU     0FF4Ch
+REG_SP:     EQU     0FF4Eh
+REG_PC:     EQU     0FF50h
+XEND:       EQU     0FF52h          ; X command end address
+USRSTK:     EQU     0FE00h          ; default user SP
 
 CR:         EQU     0Dh
 LF:         EQU     0Ah
@@ -43,7 +60,11 @@ DEL:        EQU     7Fh
 ESC:        EQU     1Bh
 
             ORG     0000h
-RESET:      DI
+RESET:      JP      INIT            ; 3 bytes
+            DEFS    35h             ; pad 0003h-0037h
+RST38:      JP      BRK             ; 0038h: RST 38h = breakpoint
+
+INIT:       DI
             LD      SP,STACK
             LD      A,PPI_MODE
             OUT     (PPI_CTRL),A    ; outputs go low for ~7 us
@@ -55,6 +76,15 @@ IDLE1:      LD      D,0
 IDLE2:      DEC     D
             JP      NZ,IDLE2
             DJNZ    IDLE1
+            LD      HL,REGS         ; clear saved registers
+            LD      B,16
+CLRREG:     LD      (HL),0
+            INC     HL
+            DJNZ    CLRREG
+            LD      HL,USRSTK
+            LD      (REG_SP),HL
+            LD      HL,8000h
+            LD      (REG_PC),HL
             LD      HL,MSG_HELLO
             CALL    PUTS
 
@@ -82,14 +112,18 @@ PROMPT:     LD      SP,STACK
             JP      Z,CMD_I
             CP      'O'
             JP      Z,CMD_O
+            CP      'R'
+            JP      Z,CMD_R
+            CP      'X'
+            JP      Z,CMD_X
             CP      '?'
-            JP      Z,CMD_H
+            JP      Z,CMD_HLP
 ERROR:      LD      HL,MSG_ERR
             CALL    PUTS
             JP      PROMPT
 
 ; --- ? : help ----------------------------------------------------
-CMD_H:      LD      HL,MSG_HELP
+CMD_HLP:    LD      HL,MSG_HELP
             CALL    PUTS
             JP      PROMPT
 
@@ -159,13 +193,196 @@ CE2:        POP     DE
             JP      NZ,ERROR
             JP      PROMPT
 
-; --- G aaaa : call -----------------------------------------------
+; --- G [aaaa] : run with saved registers ------------------------
+; User stack gets the monitor re-entry address (MRET), so a plain
+; RET in the program comes back here with all registers saved.
 CMD_G:      CALL    GETHEX
+            JR      C,CG1           ; no address: use saved PC
+            LD      (REG_PC),DE
+CG1:        LD      HL,(REG_SP)
+            LD      DE,MRET
+            DEC     HL
+            LD      (HL),D
+            DEC     HL
+            LD      (HL),E          ; push MRET on user stack
+            LD      DE,(REG_PC)
+            DEC     HL
+            LD      (HL),D
+            DEC     HL
+            LD      (HL),E          ; push start address
+            LD      SP,HL
+            LD      IX,(REG_IX)
+            LD      IY,(REG_IY)
+            LD      BC,(REG_BC)
+            LD      DE,(REG_DE)
+            LD      HL,(REG_AF)
+            PUSH    HL
+            POP     AF
+            LD      HL,(REG_HL)
+            RET                     ; -> start address
+
+; program did RET: save registers (PC stays = start address)
+MRET:       LD      (REG_HL),HL
+            LD      (REG_SP),SP     ; SP after the RET = SP at start
+            LD      SP,STACK
+            CALL    SAVE
+            CALL    CRLF
+            JR      SHOWIT
+
+; RST 38h breakpoint: PC = address of the FF byte
+BRK:        LD      (REG_HL),HL
+            POP     HL              ; return address = FF byte + 1
+            DEC     HL              ; (POP/DEC/LD keep the flags)
+            LD      (REG_PC),HL
+            LD      (REG_SP),SP     ; SP as before the RST
+            LD      SP,STACK
+            CALL    SAVE
+            LD      HL,MSG_BRK
+            CALL    PUTS
+SHOWIT:     CALL    SHOWREG
+            JP      PROMPT
+
+SAVE:       PUSH    AF              ; save AF BC DE IX IY (HL, SP, PC
+            POP     HL              ; are saved by the caller)
+            LD      (REG_AF),HL
+            LD      (REG_BC),BC
+            LD      (REG_DE),DE
+            LD      (REG_IX),IX
+            LD      (REG_IY),IY
+            RET
+
+; --- R [rr xxxx] : show / set register ----------------------------
+CMD_R:      CALL    SKIPSP
+            LD      A,(HL)
+            OR      A
+            JR      Z,CR5           ; no argument: show
+            LD      D,A             ; D,E = register name
+            INC     HL
+            LD      E,(HL)
+            INC     HL
+            PUSH    HL              ; line pointer
+            LD      HL,REGNAM
+            LD      BC,REGS
+CR1:        LD      A,(HL)
+            OR      A
+            JR      Z,CRBAD         ; not in table
+            CP      D
+            JR      NZ,CR2
+            INC     HL
+            LD      A,(HL)
+            DEC     HL
+            CP      E
+            JR      Z,CR3
+CR2:        INC     HL
+            INC     HL
+            INC     BC
+            INC     BC
+            JR      CR1
+CR3:        POP     HL              ; line pointer
+            PUSH    BC              ; -> saved register
+            CALL    GETHEX
+            POP     HL
             JP      C,ERROR
-            LD      HL,PROMPT
-            PUSH    HL              ; RET from the program -> PROMPT
-            EX      DE,HL
-            JP      (HL)
+            LD      (HL),E
+            INC     HL
+            LD      (HL),D
+CR5:        CALL    SHOWREG
+            JP      PROMPT
+CRBAD:      POP     HL
+            JP      ERROR
+
+; SHOWREG: "AF=xxxx BC=xxxx ... PC=xxxx  SZ-H-PNC"
+SHOWREG:    LD      HL,REGNAM
+            LD      DE,REGS
+            LD      B,8
+SR1:        LD      A,(HL)
+            CALL    PUTC
+            INC     HL
+            LD      A,(HL)
+            CALL    PUTC
+            INC     HL
+            LD      A,'='
+            CALL    PUTC
+            PUSH    HL
+            EX      DE,HL           ; HL -> saved value
+            LD      E,(HL)
+            INC     HL
+            LD      D,(HL)
+            INC     HL
+            EX      DE,HL           ; HL = value, DE -> next
+            CALL    PHEX4
+            POP     HL
+            CALL    SPACE
+            DJNZ    SR1
+            CALL    SPACE
+            LD      A,(REG_AF)      ; F
+            LD      C,A
+            LD      HL,FLGNAM
+            LD      B,8
+SR2:        LD      A,(HL)
+            SLA     C               ; flag bit 7..0 -> carry
+            JR      C,SR3
+            LD      A,'-'
+SR3:        CALL    PUTC
+            INC     HL
+            DJNZ    SR2
+            JP      CRLF
+
+; --- X aaaa bbbb : Intel HEX out, 16 bytes per record -------------
+CMD_X:      CALL    GETHEX
+            JP      C,ERROR
+            PUSH    DE
+            CALL    GETHEX
+            POP     HL              ; HL = start
+            JP      C,ERROR
+            LD      (XEND),DE
+XREC:       LD      DE,(XEND)
+            EX      DE,HL           ; HL = end, DE = current
+            OR      A
+            SBC     HL,DE           ; end - current
+            EX      DE,HL           ; HL = current, DE = bytes left - 1
+            JR      C,XEOF          ; current > end
+            LD      A,D
+            OR      A
+            JR      NZ,X16
+            LD      A,E
+            CP      16
+            JR      NC,X16
+            INC     A               ; 1..16
+            JR      XGO
+X16:        LD      A,16
+XGO:        LD      B,A             ; byte count
+            LD      A,':'
+            CALL    PUTC
+            LD      C,0             ; checksum
+            LD      A,B
+            CALL    XBYTE           ; length
+            LD      A,H
+            CALL    XBYTE           ; address
+            LD      A,L
+            CALL    XBYTE
+            XOR     A
+            CALL    XBYTE           ; type 00
+XDAT:       LD      A,(HL)
+            CALL    XBYTE
+            INC     HL
+            DJNZ    XDAT
+            XOR     A
+            SUB     C               ; checksum = -sum
+            CALL    PHEX2
+            CALL    CRLF
+            LD      A,H
+            OR      L
+            JR      NZ,XREC         ; stop if wrapped past FFFF
+XEOF:       LD      HL,MSG_EOF
+            CALL    PUTS
+            JP      PROMPT
+
+XBYTE:      PUSH    AF              ; print A as hex, add to checksum C
+            ADD     A,C
+            LD      C,A
+            POP     AF
+            JP      PHEX2
 
 ; --- I pp : input port -------------------------------------------
 CMD_I:      CALL    GETHEX
@@ -470,7 +687,7 @@ GETC5:      LD      A,E
 
 ; ---------------------------------------------------------------
 MSG_HELLO:  DEFB    CR,LF
-            DEFM    "ZMON 1.0  Z80 4MHz  9600 8N1 bit-bang"
+            DEFM    "ZMON 1.1  Z80 4MHz  9600 8N1 bit-bang"
             DEFB    CR,LF,0
 MSG_ERR:    DEFM    "?"
             DEFB    CR,LF,0
@@ -478,11 +695,23 @@ MSG_OK:     DEFM    "OK"
             DEFB    CR,LF,0
 MSG_CKERR:  DEFM    "CHECKSUM ERROR"
             DEFB    CR,LF,0
+MSG_BRK:    DEFB    CR,LF
+            DEFM    "BREAK"
+            DEFB    CR,LF,0
+MSG_EOF:    DEFM    ":00000001FF"
+            DEFB    CR,LF,0
+REGNAM:     DEFM    "AFBCDEHLIXIYSPPC"
+            DEFB    0
+FLGNAM:     DEFM    "SZ5H3PNC"      ; F bits 7..0 (5 and 3 undocumented)
 MSG_HELP:   DEFM    "D aaaa [bbbb]   dump"
             DEFB    CR,LF
             DEFM    "E aaaa bb ..    enter bytes"
             DEFB    CR,LF
-            DEFM    "G aaaa          call (RET = back)"
+            DEFM    "G [aaaa]        run (RET = back)"
+            DEFB    CR,LF
+            DEFM    "R [rr xxxx]     show/set registers"
+            DEFB    CR,LF
+            DEFM    "X aaaa bbbb     write Intel HEX"
             DEFB    CR,LF
             DEFM    "L               load Intel HEX"
             DEFB    CR,LF
