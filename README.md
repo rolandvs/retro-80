@@ -1,7 +1,7 @@
 # 8080 - 8085 - Z80
 There were some old chips in my junkbox like Z80 and the 8085. I ordered a few boards that supported these CPUs and it kept me from designing it myself. The boards are the **MiniMax8085** and the **MGH80**.
 
-A bit of critism on the boards:
+A bit of criticism on the boards:
 
 Although these designs are not ment to be complete, I would change a few things...
 
@@ -13,9 +13,7 @@ Although these designs are not ment to be complete, I would change a few things.
 | | Why the complexity of a separate battery for the SRAM. A small battery on board would be more efficient.|
 | | The 8251 together with the SDI/SDO is overkill. A 82C55 would be more efficient to use the board as a small interface.|
 | MGH80     | The lack of a serial interface is the biggest burden of the board.|
-|| The 82C55 is interfaces w/o any port decoding. Any change to the board would require serious changes. |
-
-
+|| The 82C55 interfaces w/o any port decoding. Any change to the board would require serious changes. |
 
 ## MiniMax8085
 All information you need in on [MiniMax](https://github.com/skiselev/minimax8085). It provides schematics, firmware, etc. to create a simple 8085 based system.
@@ -88,7 +86,7 @@ If code is only assembly use `z88dk-z80asm` directly rather than via `zcc`. zcc 
 | `-b`     | Assembles and links to a binary named from the first object file's base name, with a `.bin` extension |
 | `-l`     | Creates `file.lis` with source and object code|
 | `-s`     | Symbol file, `usart.sym` (optional) |
-| -oNAME`  | Optional: with `-b`, names the output binary FILE |
+| `-oNAME` | Optional: with `-b`, names the output binary FILE |
 | `-m`     | Generate a map file called `file.map` |
 | `-lFILE` | `FILE.lib` is added to the libraries searched |
 
