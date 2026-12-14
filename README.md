@@ -1,7 +1,36 @@
 # 8080 - 8085 - Z80
+There were some old chips in my junkbox like Z80 and the 8085. I ordered a few boards that supported these CPUs and it kept me from designing it myself. The boards are the **MiniMax8085** and the **MGH80**.
 
-# z80asm
+A bit of critism on the boards:
 
+Although these designs are not ment to be complete, I would change a few things...
+
+| Board     | Remark                  |
+|-----------|-------------------------|
+| MiniMax8085 | The RS232 interface is a  DTE. Connecting it to a computer (a.k.a. host) would require a NULL Modem cable.
+| | The 8085 features SDI/SDO pin that can be used as a serial interface. There is even code for auto-baud. Why not implement this on a 8085 board!|
+| | Why a GAL for decoding. The complexity is so low, a few gates would be enough.|
+| | Why the complexity of a separate battery for the SRAM. A small battery on board would be more efficient.|
+| | The 8251 together with the SDI/SDO is overkill. A 82C55 would be more efficient to use the board as a small interface.|
+| MGH80     | The lack of a serial interface is the biggest burden of the board.|
+|| The 82C55 is interfaces w/o any port decoding. Any change to the board would require serious changes. |
+
+
+
+## MiniMax8085
+All information you need in on [MiniMax](https://github.com/skiselev/minimax8085). It provides schematics, firmware, etc. to create a simple 8085 based system.
+
+![mm8085](/img/MiniMax8085.jpeg)
+
+## MGH80
+All information you need in on [MGH80](https://github.com/Kris-Sekula/mgh80/tree/main). It provides schematics, firmware, etc. to create a simple Z80 system.
+
+![mgh80](/img/MGH80.png)
+
+
+# Writing Code
+
+## z80asm
 Z80ASM is only for Z80 mnemonics! To get `z80asm` for OSX use `brew install z80asm`.
 
 ```bash
